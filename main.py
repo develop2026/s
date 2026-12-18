@@ -11,12 +11,6 @@ session.headers.update(headers)
 
 DOMAIN_FILE = "domain.txt"
 
-def is_valid_url(url):
-    if not url:
-        return False
-    url_pattern = r'^https?://[^\s/$.?#].[^\s]*$'
-    return bool(re.match(url_pattern, url))
-
 def is_valid_domain(domain):
     if not domain:
         return False
@@ -26,44 +20,6 @@ def is_valid_domain(domain):
             return False
         return True
     return False
-
-import re
-from bs4 import BeautifulSoup
-
-def first_url(text):
-    soup = BeautifulSoup(text, "html.parser")
-    p_list = soup.select("p.flash-text")
-    domain_pattern = re.compile(
-        r'(?:https?://)?'
-        r'([a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?'
-        r'(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*'
-        r'\.[a-zA-Z]{2,})'
-    )
-    for p in p_list:
-        txt = p.get_text(strip=True)
-        m = domain_pattern.search(txt)
-        if m:
-            domain = m.group(1)
-            return f"https://{domain}"
-    return None
-
-def first_url2(text):
-    pattern = r'["\'](https?://[^\s/$.?#].[^\s]*)["\']'
-    match = re.search(pattern, text)
-    if match:
-        url = match.group(1)
-        return url
-    else:
-        return text
-
-def first_domain(text):
-    pattern = r'\b[a-zA-Z0-9-]+\.[a-zA-Z]{2,}\b'
-    match = re.search(pattern, text)
-    if match:
-        d = match.group(0)
-        return d
-    else:
-        return text
 
 def save_domain(domain):
     try:
@@ -100,42 +56,18 @@ def process_domain_workflow():
     saved_domain = load_domain()
     if not saved_domain:
         return False, "未找到已保存的域名"
-
-    target_url = f"http://{saved_domain}/go.js"
-
+    target_url = f"http://{saved_domain}"
     try:
-        # 第一步：请求 go.js
         resp = session.get(target_url, timeout=10)
         resp.encoding = resp.apparent_encoding
-
         if resp.status_code != 200:
-            return False, f"请求 go.js 失败，状态码: {resp.status_code}"
-
-        url = first_url(resp.text)
-        if not url or not is_valid_url(url):
-            return False, f"go.js 中未解析到有效 URL {url}"
-
-        # 第二步：请求解析到的真实地址
-        resp = session.get(url, timeout=10)
-        resp.encoding = resp.apparent_encoding
-
-        if resp.status_code != 200:
-            return False, f"请求目标页面失败，状态码: {resp.status_code}"
-
-        soup = BeautifulSoup(resp.text, 'html.parser')
-        flash_text = soup.select_one('p.flash-text')
-        if not flash_text:
-            return False, "页面中未找到 p.flash-text 元素"
-
-        new_domain = first_domain(flash_text.text)
+            return False, f"请求失败，状态码: {resp.status_code}"
+        new_domain = re.search(r'root\s*=\s*["\'](.*?)["\']', resp.text).group(1)
         if not new_domain or not is_valid_domain(new_domain):
             return False, "flash-text 中未解析到合法域名"
-
         if not save_domain(new_domain):
             return False, "新域名解析成功，但保存失败"
-
         return True, new_domain
-
     except requests.exceptions.Timeout:
         return False, "请求超时"
     except requests.exceptions.RequestException as e:
@@ -143,9 +75,8 @@ def process_domain_workflow():
     except Exception as e:
         return False, f"未知错误: {e}"
 
-
 if __name__ == "__main__":
-    state,data = process_domain_workflow()
+    state, data = process_domain_workflow()
     if state:
         print("成功提取域名:", data)
     else:
